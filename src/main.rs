@@ -1,16 +1,16 @@
-use crossterm::{
-    cursor::{Hide, MoveTo, Show},
-    event::{self, Event, KeyCode, KeyModifiers},
-    execute, queue,
-    style::Print,
-    terminal::{
-        self, Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode,
-        enable_raw_mode,
-    },
-};
+use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 
 use rand::RngExt;
-use std::io::{self, Stdout, Write};
+
+use ratatui::{
+    DefaultTerminal,
+    buffer::Buffer,
+    layout::{Constraint, Layout, Rect},
+    style::{Color, Stylize},
+    widgets::{Block, Borders, Paragraph, Widget},
+};
+
+use std::io;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -19,6 +19,7 @@ struct Star {
     y: u16,
     speed: f32,
     symbol: char,
+    color: Color,
 }
 
 impl Star {
@@ -27,10 +28,10 @@ impl Star {
 
         let depth = rng.random_range(1..=3);
 
-        let (symbol, speed) = match depth {
-            1 => ('.', 2.0),
-            2 => ('+', 5.0),
-            3 => ('*', 10.0),
+        let (symbol, speed, color) = match depth {
+            1 => ('.', 2.0, Color::DarkGray),
+            2 => ('+', 5.0, Color::Gray),
+            3 => ('*', 10.0, Color::White),
             _ => unreachable!(),
         };
 
@@ -39,70 +40,40 @@ impl Star {
             y: rng.random_range(0..height),
             speed,
             symbol,
+            color,
         }
     }
 
     fn update(&mut self, width: u16, dt: f32) {
         self.x = (self.x + self.speed * dt) % width as f32;
     }
-
-    fn render(&self, buffer: &mut Buffer) {
-        buffer.set(self.x as u16, self.y, self.symbol);
-    }
 }
 
-// Buffer
+// Widget
 
-struct Buffer {
-    width: u16,
-    height: u16,
-    cells: Vec<char>, //flattened 1d array
+struct Starfield<'a> {
+    stars: &'a [Star],
 }
 
-impl Buffer {
-    fn new(width: u16, height: u16) -> Self {
-        Self {
-            width,
-            height,
-            cells: vec![' '; width as usize * height as usize],
+impl Widget for Starfield<'_> {
+    fn render(self, area: Rect, buf: &mut Buffer) {
+        for star in self.stars {
+            let x = star.x as u16;
+            let y = star.y;
+
+            // Prevent drawing outside the world
+            if x >= area.width || y >= area.height {
+                continue;
+            }
+
+            buf[(area.x + x, area.y + y)]
+                .set_char(star.symbol)
+                .set_fg(star.color);
         }
     }
-
-    fn set(&mut self, x: u16, y: u16, symbol: char) {
-        if x >= self.width || y >= self.height {
-            return;
-        }
-
-        let index = y as usize * self.width as usize + x as usize;
-
-        self.cells[index] = symbol;
-    }
-
-    fn clear(&mut self) {
-        self.cells.fill(' ');
-    }
 }
 
-// Renderer
-
-fn render_diff(stdout: &mut Stdout, previous: &Buffer, current: &Buffer) -> io::Result<()> {
-    let width = current.width as usize;
-
-    for i in 0..current.cells.len() {
-        if previous.cells[i] != current.cells[i] {
-            let x = (i % width) as u16;
-            let y = (i / width) as u16;
-
-            queue!(stdout, MoveTo(x, y), Print(current.cells[i]))?;
-        }
-    }
-
-    stdout.flush()?;
-
-    Ok(())
-}
-
-// world generation
+// World Generation
 
 fn generate_stars(width: u16, height: u16, count: usize) -> Vec<Star> {
     let mut stars = Vec::with_capacity(count);
@@ -114,95 +85,108 @@ fn generate_stars(width: u16, height: u16, count: usize) -> Vec<Star> {
     stars
 }
 
-fn run(stdout: &mut Stdout) -> io::Result<()> {
-    let (width, height) = terminal::size()?;
-
-    let mut width = width.max(1);
-    let mut height = height.max(1);
-
+fn run(terminal: &mut DefaultTerminal) -> io::Result<()> {
     let star_count = 100;
 
-    let mut stars = generate_stars(width, height, star_count);
+    let mut stars: Vec<Star> = Vec::new();
 
-    let mut previous = Buffer::new(width, height);
-    let mut current = Buffer::new(width, height);
+    let mut world_width = 0;
+    let mut world_height = 0;
 
+    let mut paused = false;
     let mut last_frame = Instant::now();
 
     loop {
+        // Handle input
         while event::poll(Duration::ZERO)? {
-            match event::read()? {
-                Event::Key(key) => {
-                    if key.code == KeyCode::Char('q')
-                        || (key.code == KeyCode::Char('c')
-                            && key.modifiers.contains(KeyModifiers::CONTROL))
-                    {
+            if let Event::Key(key) = event::read()? {
+                if key.kind != KeyEventKind::Press {
+                    continue;
+                }
+
+                match key.code {
+                    KeyCode::Char('q') => return Ok(()),
+
+                    KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                         return Ok(());
                     }
+
+                    KeyCode::Char(' ') => {
+                        paused = !paused;
+                    }
+
+                    _ => {}
                 }
-
-                Event::Resize(new_width, new_height) => {
-                    width = new_width.max(1);
-                    height = new_height.max(1);
-
-                    stars = generate_stars(width, height, star_count);
-
-                    previous = Buffer::new(width, height);
-                    current = Buffer::new(width, height);
-
-                    queue!(stdout, Clear(ClearType::All))?;
-                }
-
-                _ => {}
             }
         }
 
         // Calculate delta time
         let now = Instant::now();
-
         let dt = now.duration_since(last_frame).as_secs_f32();
-
         last_frame = now;
 
-        // Update the simulation
-        for star in &mut stars {
-            star.update(width, dt);
-        }
+        // Construct and render the frame
+        terminal.draw(|frame| {
+            let areas =
+                Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).split(frame.area());
 
-        // Prepare an empty frame
-        current.clear();
+            let world_area = areas[0];
+            let footer_area = areas[1];
 
-        // Render stars into the frame buffer
-        for star in &stars {
-            star.render(&mut current);
-        }
+            // Create the world border
+            let block = Block::default().title(" Solace ").borders(Borders::ALL);
 
-        // Send only changed cells to the terminal
-        render_diff(stdout, &previous, &current)?;
+            // Calculate usable area inside the border
+            let inner_area = block.inner(world_area);
 
-        // Swap the buffers
-        std::mem::swap(&mut previous, &mut current);
+            // Regenerate world when dimensions change
+            if inner_area.width != world_width || inner_area.height != world_height {
+                world_width = inner_area.width;
+                world_height = inner_area.height;
 
-        // Frame pacing
+                if world_width > 0 && world_height > 0 {
+                    stars = generate_stars(world_width, world_height, star_count);
+                } else {
+                    stars.clear();
+                }
+            }
+
+            // Update the simulation
+            if !paused && world_width > 0 {
+                for star in &mut stars {
+                    star.update(world_width, dt);
+                }
+            }
+
+            // Render the border
+            frame.render_widget(block, world_area);
+
+            // Render the starfield
+            frame.render_widget(Starfield { stars: &stars }, inner_area);
+
+            // Render footer
+            let status = if paused { "Paused" } else { "Running" };
+
+            let footer = Paragraph::new(format!(
+                "[q] Quit  [Space] Pause  |  Stars: {}  |  {}",
+                stars.len(),
+                status,
+            ))
+            .fg(Color::Gray);
+
+            frame.render_widget(footer, footer_area);
+        })?;
+
         thread::sleep(Duration::from_millis(33));
     }
 }
 
 fn main() -> io::Result<()> {
-    let mut stdout = io::stdout();
+    let mut terminal = ratatui::init();
 
-    enable_raw_mode()?;
+    let result = run(&mut terminal);
 
-    let result = execute!(stdout, EnterAlternateScreen, Hide, Clear(ClearType::All))
-        .and_then(|_| run(&mut stdout));
+    ratatui::restore();
 
-    let screen_result = execute!(stdout, Show, LeaveAlternateScreen);
-
-    let raw_result = disable_raw_mode();
-
-    result?;
-    screen_result?;
-    raw_result?;
-
-    Ok(())
+    result
 }
