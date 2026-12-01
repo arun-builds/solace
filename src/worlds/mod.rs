@@ -1,8 +1,9 @@
-pub mod empty;
+pub mod rain;
 pub mod starfield;
 
-use self::{empty::EmptyWorld, starfield::Starfield};
 use ratatui::{buffer::Buffer, layout::Rect};
+
+use self::{rain::RainWorld, starfield::Starfield};
 
 pub trait World {
     fn name(&self) -> &str;
@@ -17,21 +18,22 @@ pub trait World {
 #[derive(Clone, Copy)]
 pub enum WorldKind {
     Starfield,
-    Empty,
+    Rain,
 }
 
 impl WorldKind {
     pub fn next(self) -> Self {
         match self {
-            Self::Starfield => Self::Empty,
-            Self::Empty => Self::Starfield,
+            Self::Starfield => Self::Rain,
+            Self::Rain => Self::Starfield,
         }
     }
 
     pub fn create(self) -> Box<dyn World> {
         match self {
             Self::Starfield => Box::new(Starfield::new()),
-            Self::Empty => Box::new(EmptyWorld::new()),
+
+            Self::Rain => Box::new(RainWorld::new()),
         }
     }
 }
