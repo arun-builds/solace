@@ -1,6 +1,8 @@
 use rand::RngExt;
 
-use ratatui::{buffer::Buffer, layout::Rect, style::Color, widgets::Widget};
+use ratatui::{buffer::Buffer, layout::Rect, style::Color};
+
+use super::World;
 
 const STAR_COUNT: usize = 100;
 
@@ -53,8 +55,14 @@ impl Starfield {
             height: 0,
         }
     }
+}
 
-    pub fn resize(&mut self, width: u16, height: u16) {
+impl World for Starfield {
+    fn name(&self) -> &str {
+        "Starfield"
+    }
+
+    fn resize(&mut self, width: u16, height: u16) {
         if self.width == width && self.height == height {
             return;
         }
@@ -73,7 +81,7 @@ impl Starfield {
         }
     }
 
-    pub fn update(&mut self, dt: f32) {
+    fn update(&mut self, dt: f32) {
         if self.width == 0 {
             return;
         }
@@ -83,15 +91,7 @@ impl Starfield {
         }
     }
 
-    pub fn star_count(&self) -> usize {
-        self.stars.len()
-    }
-}
-
-// widget
-
-impl Widget for &Starfield {
-    fn render(self, area: Rect, buf: &mut Buffer) {
+    fn render(&self, area: Rect, buf: &mut Buffer) {
         for star in &self.stars {
             let x = star.x as u16;
             let y = star.y;

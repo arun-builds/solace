@@ -7,20 +7,26 @@ use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use ratatui::{DefaultTerminal, layout::Rect};
 
 use crate::ui;
-use crate::worlds::starfield::Starfield;
+use crate::worlds::{World, WorldKind};
 
 pub struct App {
     pub running: bool,
     pub paused: bool,
-    pub starfield: Starfield,
+
+    pub world: Box<dyn World>,
+
+    world_kind: WorldKind,
 }
 
 impl App {
     pub fn new() -> Self {
+        let world_kind = WorldKind::Starfield;
+
         Self {
             running: true,
             paused: false,
-            starfield: Starfield::new(),
+            world: world_kind.create(),
+            world_kind,
         }
     }
 
@@ -42,8 +48,8 @@ impl App {
 
             let world_area = ui::world_area(area);
 
-            // Synchronize world dimensions
-            self.starfield.resize(world_area.width, world_area.height);
+            // Synchronize active world dimensions
+            self.world.resize(world_area.width, world_area.height);
 
             // Calculate delta time
             let now = Instant::now();
@@ -52,7 +58,7 @@ impl App {
 
             last_frame = now;
 
-            // Update simulation
+            // Update active world
             self.update(dt);
 
             // Render application
@@ -68,8 +74,14 @@ impl App {
 
     fn update(&mut self, dt: f32) {
         if !self.paused {
-            self.starfield.update(dt);
+            self.world.update(dt);
         }
+    }
+
+    fn switch_world(&mut self) {
+        self.world_kind = self.world_kind.next();
+
+        self.world = self.world_kind.create();
     }
 
     fn handle_events(&mut self) -> io::Result<()> {
@@ -90,6 +102,10 @@ impl App {
 
                     KeyCode::Char(' ') => {
                         self.paused = !self.paused;
+                    }
+
+                    KeyCode::Char('w') => {
+                        self.switch_world();
                     }
 
                     _ => {}
