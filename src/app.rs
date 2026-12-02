@@ -108,7 +108,7 @@ impl App {
                 }
 
                 match key.code {
-                    // ================= APP =================
+                    // App
                     KeyCode::Char('q') => {
                         self.running = false;
                     }
@@ -117,7 +117,7 @@ impl App {
                         self.running = false;
                     }
 
-                    // ================= WORLD =================
+                    // World
                     KeyCode::Char(' ') => {
                         self.paused = !self.paused;
                     }
@@ -126,7 +126,7 @@ impl App {
                         self.switch_world()?;
                     }
 
-                    // ================= MUSIC =================
+                    // Music
                     KeyCode::Char('p') => {
                         self.audio.toggle_pause();
                     }
@@ -151,7 +151,7 @@ impl App {
                         self.audio.previous_track()?;
                     }
 
-                    // ================= AMBIENT =================
+                    // Ambient
                     KeyCode::Char(']') => {
                         self.audio.increase_ambient_volume();
                     }
@@ -162,6 +162,10 @@ impl App {
 
                     KeyCode::Char('a') => {
                         self.audio.toggle_ambient_mute();
+                    }
+
+                    KeyCode::Char('r') => {
+                        self.audio.toggle_radio()?;
                     }
 
                     _ => {}

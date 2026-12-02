@@ -68,70 +68,90 @@ fn render_audio(frame: &mut Frame, app: &App, area: Rect) {
     ])
     .split(inner);
 
-    // Track information
+    // Track title
+
     let icon = if app.audio.is_paused() { "II" } else { ">" };
 
-    let title = Paragraph::new(format!(
-        "{} {} [{}/{}]",
-        icon,
-        app.audio.track_name(),
-        app.audio.track_number(),
-        app.audio.track_count(),
-    ))
-    .style(Style::default().fg(Color::White));
+    let title = if app.audio.is_radio() {
+        format!("{} {} [RADIO]", icon, app.audio.track_name(),)
+    } else {
+        format!(
+            "{} {} [{}/{}]",
+            icon,
+            app.audio.track_name(),
+            app.audio.track_number(),
+            app.audio.track_count(),
+        )
+    };
 
-    frame.render_widget(title, rows[0]);
+    frame.render_widget(
+        Paragraph::new(title).style(Style::default().fg(Color::White)),
+        rows[0],
+    );
 
-    // Playback progress
+    // Playback status
+
     let position = app.audio.position();
     let duration = app.audio.duration();
 
-    let progress = match duration {
-        Some(total) if !total.is_zero() => {
-            (position.as_secs_f64() / total.as_secs_f64()).clamp(0.0, 1.0)
-        }
+    if app.audio.is_connecting() {
+        frame.render_widget(
+            Paragraph::new("Connecting to radio...").style(Style::default().fg(Color::Yellow)),
+            rows[1],
+        );
+    } else if let Some(error) = app.audio.radio_error() {
+        frame.render_widget(
+            Paragraph::new(error).style(Style::default().fg(Color::Red)),
+            rows[1],
+        );
+    } else if app.audio.is_radio() {
+        frame.render_widget(
+            Paragraph::new("● LIVE STREAM").style(Style::default().fg(Color::Green)),
+            rows[1],
+        );
+    } else {
+        let progress = match duration {
+            Some(total) if !total.is_zero() => {
+                (position.as_secs_f64() / total.as_secs_f64()).clamp(0.0, 1.0)
+            }
 
-        _ => 0.0,
-    };
+            _ => 0.0,
+        };
 
-    let progress_label = match duration {
-        Some(_) => {
-            format!("{:.0}%", progress * 100.0)
-        }
+        let gauge = Gauge::default()
+            .gauge_style(Style::default().fg(Color::Cyan))
+            .ratio(progress)
+            .label(format!("{:.0}%", progress * 100.0));
 
-        None => String::from("--"),
-    };
-
-    let gauge = Gauge::default()
-        .gauge_style(Style::default().fg(Color::Cyan))
-        .ratio(progress)
-        .label(progress_label);
-
-    frame.render_widget(gauge, rows[1]);
+        frame.render_widget(gauge, rows[1]);
+    }
 
     // Music information
-    let total_time = match duration {
-        Some(value) => format_time(value),
-        None => String::from("--:--"),
+
+    let time = if app.audio.is_radio() {
+        format!("Listening: {}", format_time(position))
+    } else {
+        let total = match duration {
+            Some(value) => format_time(value),
+            None => String::from("--:--"),
+        };
+
+        format!("{} / {}", format_time(position), total,)
     };
 
     let volume = if app.audio.is_muted() {
         String::from("Muted")
     } else {
-        format!("{:.0}%", app.audio.volume() * 100.0,)
+        format!("{:.0}%", app.audio.volume() * 100.0)
     };
 
-    let info = Paragraph::new(format!(
-        "{} / {} | Music: {}",
-        format_time(position),
-        total_time,
-        volume,
-    ))
-    .style(Style::default().fg(Color::Gray));
+    let info = Paragraph::new(format!("{} | Music: {}", time, volume,))
+        .style(Style::default().fg(Color::Gray));
 
     frame.render_widget(info, rows[2]);
 
-    // Environmental audio information
+    // ==================== ENVIRONMENTAL AUDIO ====================
+
     let ambient_status = if !app.audio.has_ambient() {
         String::from("Inactive")
     } else if app.audio.is_ambient_muted() {
@@ -153,7 +173,7 @@ fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
 
     let controls = Paragraph::new(format!(
         "[q] Quit [w] World [Space] Animation ({})\n\
-         Music: [p] Pause [n/b] Track [+/-] Vol [m] Mute\n\
+         Music: [p] Pause [r] Radio [n/b] Track [+/-] Vol [m] Mute\n\
          Ambient: [[/]] Volume [a] Mute",
         world_status,
     ))

@@ -7,6 +7,17 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
+mod radio;
+
+use std::sync::mpsc::{Receiver, TryRecvError};
+
+use tokio::runtime::Runtime;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlaybackMode {
+    Local,
+    Radio,
+}
 
 pub struct AudioEngine {
     // Music playback
@@ -25,6 +36,14 @@ pub struct AudioEngine {
 
     // Shared audio device
     device: MixerDeviceSink,
+
+    mode: PlaybackMode,
+
+    radio_connection: Option<Receiver<radio::RadioResult>>,
+
+    radio_error: Option<String>,
+
+    runtime: Runtime,
 }
 
 impl AudioEngine {
@@ -55,6 +74,11 @@ impl AudioEngine {
             ambient_muted: false,
 
             device,
+
+            mode: PlaybackMode::Local,
+            radio_connection: None,
+            radio_error: None,
+            runtime: Runtime::new()?,
         };
 
         engine.load_track(0)?;
@@ -62,7 +86,7 @@ impl AudioEngine {
         Ok(engine)
     }
 
-    // ==================== DISCOVERY ====================
+    // Discovery
 
     fn discover_tracks(directory: &str) -> io::Result<Vec<PathBuf>> {
         let mut tracks = Vec::new();
@@ -91,7 +115,7 @@ impl AudioEngine {
         matches!(extension.as_str(), "mp3" | "wav" | "flac" | "ogg")
     }
 
-    // ==================== TRACK MANAGEMENT ====================
+    // Track Management
 
     fn load_track(&mut self, index: usize) -> Result<(), Box<dyn Error>> {
         let file = File::open(&self.tracks[index])?;
@@ -116,30 +140,58 @@ impl AudioEngine {
         self.current_index = index;
         self.duration = duration;
 
+        self.mode = PlaybackMode::Local;
+
         Ok(())
     }
 
     pub fn next_track(&mut self) -> Result<(), Box<dyn Error>> {
+        if self.is_radio() {
+            return Ok(());
+        }
+
         let index = (self.current_index + 1) % self.tracks.len();
 
         self.load_track(index)
     }
 
     pub fn previous_track(&mut self) -> Result<(), Box<dyn Error>> {
+        if self.is_radio() {
+            return Ok(());
+        }
+
         let index = (self.current_index + self.tracks.len() - 1) % self.tracks.len();
 
         self.load_track(index)
     }
 
     pub fn update(&mut self) -> Result<(), Box<dyn Error>> {
-        if !self.player.is_paused() && self.player.empty() {
-            self.next_track()?;
+        // Check whether a connection has completed
+        self.poll_radio_connection();
+
+        if self.player.is_paused() || !self.player.empty() {
+            return Ok(());
+        }
+
+        match self.mode {
+            PlaybackMode::Local => {
+                // Continue local playlist
+                self.next_track()?;
+            }
+
+            PlaybackMode::Radio => {
+                // Stream has ended.
+                // Fall back to the local playlist.
+                self.load_track(self.current_index)?;
+
+                self.radio_error = Some(String::from("Radio disconnected"));
+            }
         }
 
         Ok(())
     }
 
-    // ==================== MUSIC PLAYBACK ====================
+    // Music Playback
 
     pub fn toggle_pause(&self) {
         if self.player.is_paused() {
@@ -153,7 +205,7 @@ impl AudioEngine {
         self.player.is_paused()
     }
 
-    // ==================== MUSIC VOLUME ====================
+    // Music Volume
 
     fn effective_volume(&self) -> f32 {
         if self.muted { 0.0 } else { self.volume }
@@ -189,7 +241,7 @@ impl AudioEngine {
         self.muted
     }
 
-    // ==================== ENVIRONMENTAL AUDIO ====================
+    // Environmental Audio
 
     pub fn set_ambient(&mut self, path: Option<&str>) -> Result<(), Box<dyn Error>> {
         let Some(path) = path else {
@@ -259,9 +311,13 @@ impl AudioEngine {
         self.ambient_player.is_some()
     }
 
-    // ==================== TRACK INFORMATION ====================
+    // Track Information
 
     pub fn track_name(&self) -> String {
+        if self.is_radio() {
+            return radio::STATION_NAME.to_string();
+        }
+
         self.tracks[self.current_index]
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
@@ -282,5 +338,97 @@ impl AudioEngine {
 
     pub fn duration(&self) -> Option<Duration> {
         self.duration
+    }
+
+    // Internet Radio
+
+    pub fn toggle_radio(&mut self) -> Result<(), Box<dyn Error>> {
+        self.radio_error = None;
+
+        if self.radio_connection.is_some() {
+            // Cancel interest in a pending connection.
+            self.radio_connection = None;
+            return Ok(());
+        }
+
+        match self.mode {
+            PlaybackMode::Local => {
+                self.connect_radio();
+            }
+
+            PlaybackMode::Radio => {
+                self.load_track(self.current_index)?;
+            }
+        }
+
+        Ok(())
+    }
+
+    fn connect_radio(&mut self) {
+        self.radio_error = None;
+
+        self.radio_connection = Some(radio::connect(&self.runtime));
+    }
+
+    fn poll_radio_connection(&mut self) {
+        let result = match &self.radio_connection {
+            Some(receiver) => receiver.try_recv(),
+            None => return,
+        };
+
+        match result {
+            Ok(Ok(source)) => {
+                self.radio_connection = None;
+
+                let was_paused = self.player.is_paused();
+
+                let player = Player::connect_new(self.device.mixer());
+
+                player.set_volume(self.effective_volume());
+
+                if was_paused {
+                    player.pause();
+                }
+
+                self.player.stop();
+
+                player.append(source);
+
+                self.player = player;
+
+                self.duration = None;
+
+                self.mode = PlaybackMode::Radio;
+            }
+
+            Ok(Err(error)) => {
+                self.radio_connection = None;
+
+                self.radio_error = Some(error);
+            }
+
+            Err(TryRecvError::Empty) => {
+                // Still connecting.
+                // Continue running the application.
+            }
+
+            Err(TryRecvError::Disconnected) => {
+                self.radio_connection = None;
+
+                self.radio_error = Some(String::from("Radio connection worker disconnected"));
+            }
+        }
+    }
+
+    pub fn is_radio(&self) -> bool {
+        self.mode == PlaybackMode::Radio
+    }
+
+    pub fn is_connecting(&self) -> bool {
+        self.radio_connection.is_some()
+    }
+
+    pub fn radio_error(&self) -> Option<&str> {
+        self.radio_error.as_deref()
     }
 }
