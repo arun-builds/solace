@@ -1,6 +1,8 @@
-use std::io;
-use std::thread;
-use std::time::{Duration, Instant};
+use std::{
+    error::Error,
+    thread,
+    time::{Duration, Instant},
+};
 
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 
@@ -35,25 +37,23 @@ impl App {
         }
     }
 
-    pub fn run(&mut self, terminal: &mut DefaultTerminal) -> io::Result<()> {
+    pub fn run(&mut self, terminal: &mut DefaultTerminal) -> Result<(), Box<dyn Error>> {
         let mut last_frame = Instant::now();
 
         while self.running {
-            // Handle input
             self.handle_events()?;
 
             if !self.running {
                 break;
             }
 
-            // Retrieve terminal dimensions
+            // Synchronize world dimensions
             let size = terminal.size()?;
 
             let area = Rect::new(0, 0, size.width, size.height);
 
             let world_area = ui::world_area(area);
 
-            // Synchronize the active world
             self.world.resize(world_area.width, world_area.height);
 
             // Calculate delta time
@@ -63,10 +63,10 @@ impl App {
 
             last_frame = now;
 
-            // Update simulation
-            self.update(dt);
+            // Update application
+            self.update(dt)?;
 
-            // Render the current state
+            // Render
             terminal.draw(|frame| {
                 ui::render(frame, self);
             })?;
@@ -77,10 +77,15 @@ impl App {
         Ok(())
     }
 
-    fn update(&mut self, dt: f32) {
+    fn update(&mut self, dt: f32) -> Result<(), Box<dyn Error>> {
+        // Audio continues even if the world is paused.
+        self.audio.update()?;
+
         if !self.paused {
             self.world.update(dt);
         }
+
+        Ok(())
     }
 
     fn switch_world(&mut self) {
@@ -89,7 +94,7 @@ impl App {
         self.world = self.world_kind.create();
     }
 
-    fn handle_events(&mut self) -> io::Result<()> {
+    fn handle_events(&mut self) -> Result<(), Box<dyn Error>> {
         while event::poll(Duration::ZERO)? {
             if let Event::Key(key) = event::read()? {
                 if key.kind != KeyEventKind::Press {
@@ -97,6 +102,7 @@ impl App {
                 }
 
                 match key.code {
+                    // ================= APP =================
                     KeyCode::Char('q') => {
                         self.running = false;
                     }
@@ -105,6 +111,7 @@ impl App {
                         self.running = false;
                     }
 
+                    // ================= WORLD =================
                     KeyCode::Char(' ') => {
                         self.paused = !self.paused;
                     }
@@ -113,8 +120,37 @@ impl App {
                         self.switch_world();
                     }
 
+                    // ================= AUDIO =================
+                    KeyCode::Char('p') => {
+                        self.audio.toggle_pause();
+                    }
+
+                    KeyCode::Char('+') | KeyCode::Char('=') => {
+                        self.audio.increase_volume();
+                    }
+
+                    KeyCode::Char('-') => {
+                        self.audio.decrease_volume();
+                    }
+
+                    KeyCode::Char('m') => {
+                        self.audio.toggle_mute();
+                    }
+
+                    KeyCode::Char('n') => {
+                        self.audio.next_track()?;
+                    }
+
+                    KeyCode::Char('b') => {
+                        self.audio.previous_track()?;
+                    }
+
                     _ => {}
                 }
+            }
+
+            if !self.running {
+                break;
             }
         }
 
