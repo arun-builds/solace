@@ -6,6 +6,7 @@ use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 
 use ratatui::{DefaultTerminal, layout::Rect};
 
+use crate::audio::AudioEngine;
 use crate::ui;
 use crate::worlds::{World, WorldKind};
 
@@ -14,18 +15,22 @@ pub struct App {
     pub paused: bool,
 
     pub world: Box<dyn World>,
+    pub audio: AudioEngine,
 
     world_kind: WorldKind,
 }
 
 impl App {
-    pub fn new() -> Self {
+    pub fn new(audio: AudioEngine) -> Self {
         let world_kind = WorldKind::Starfield;
 
         Self {
             running: true,
             paused: false,
+
             world: world_kind.create(),
+            audio,
+
             world_kind,
         }
     }
@@ -34,7 +39,7 @@ impl App {
         let mut last_frame = Instant::now();
 
         while self.running {
-            // Handle keyboard input
+            // Handle input
             self.handle_events()?;
 
             if !self.running {
@@ -48,7 +53,7 @@ impl App {
 
             let world_area = ui::world_area(area);
 
-            // Synchronize active world dimensions
+            // Synchronize the active world
             self.world.resize(world_area.width, world_area.height);
 
             // Calculate delta time
@@ -58,10 +63,10 @@ impl App {
 
             last_frame = now;
 
-            // Update active world
+            // Update simulation
             self.update(dt);
 
-            // Render application
+            // Render the current state
             terminal.draw(|frame| {
                 ui::render(frame, self);
             })?;

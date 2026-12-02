@@ -1,18 +1,31 @@
 mod app;
+mod audio;
 mod ui;
 mod worlds;
 
-use app::App;
-use std::io;
+use std::error::Error;
 
-fn main() -> io::Result<()> {
+use app::App;
+use audio::AudioEngine;
+
+fn main() -> Result<(), Box<dyn Error>> {
+    // Initialize audio before changing terminal state
+    let audio = AudioEngine::new("assets/music/ambient.mp3")?;
+
+    // Transfer ownership to the application
+    let mut app = App::new(audio);
+
+    // Initialize the terminal
     let mut terminal = ratatui::init();
 
-    let mut app = App::new();
-
+    // Run the application
     let result = app.run(&mut terminal);
 
+    // Restore the terminal
     ratatui::restore();
 
-    result
+    // Propagate application errors
+    result?;
+
+    Ok(())
 }
