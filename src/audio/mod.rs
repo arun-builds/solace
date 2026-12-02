@@ -9,16 +9,22 @@ use std::{
 };
 
 pub struct AudioEngine {
+    // Music playback
     player: Player,
-    device: MixerDeviceSink,
-
     tracks: Vec<PathBuf>,
     current_index: usize,
-
     duration: Option<Duration>,
 
     volume: f32,
     muted: bool,
+
+    // Environmental audio
+    ambient_player: Option<Player>,
+    ambient_volume: f32,
+    ambient_muted: bool,
+
+    // Shared audio device
+    device: MixerDeviceSink,
 }
 
 impl AudioEngine {
@@ -37,15 +43,18 @@ impl AudioEngine {
 
         let mut engine = Self {
             player,
-            device,
-
             tracks,
             current_index: 0,
-
             duration: None,
 
             volume: 0.35,
             muted: false,
+
+            ambient_player: None,
+            ambient_volume: 0.25,
+            ambient_muted: false,
+
+            device,
         };
 
         engine.load_track(0)?;
@@ -53,12 +62,13 @@ impl AudioEngine {
         Ok(engine)
     }
 
+    // ==================== DISCOVERY ====================
+
     fn discover_tracks(directory: &str) -> io::Result<Vec<PathBuf>> {
         let mut tracks = Vec::new();
 
         for entry in fs::read_dir(directory)? {
             let entry = entry?;
-
             let path = entry.path();
 
             if path.is_file() && Self::is_supported(&path) {
@@ -66,7 +76,6 @@ impl AudioEngine {
             }
         }
 
-        // Keep playlist ordering consistent
         tracks.sort();
 
         Ok(tracks)
@@ -82,17 +91,15 @@ impl AudioEngine {
         matches!(extension.as_str(), "mp3" | "wav" | "flac" | "ogg")
     }
 
+    // ==================== TRACK MANAGEMENT ====================
+
     fn load_track(&mut self, index: usize) -> Result<(), Box<dyn Error>> {
         let file = File::open(&self.tracks[index])?;
-
         let source = Decoder::try_from(file)?;
 
         let duration = source.total_duration();
-
         let was_paused = self.player.is_paused();
 
-        // Create a new playback queue,
-        // using the existing audio device.
         let player = Player::connect_new(self.device.mixer());
 
         player.set_volume(self.effective_volume());
@@ -101,15 +108,11 @@ impl AudioEngine {
             player.pause();
         }
 
-        // Stop the previous playback
         self.player.stop();
 
-        // Queue the new source
         player.append(source);
 
-        // Replace the old player
         self.player = player;
-
         self.current_index = index;
         self.duration = duration;
 
@@ -136,6 +139,8 @@ impl AudioEngine {
         Ok(())
     }
 
+    // ==================== MUSIC PLAYBACK ====================
+
     pub fn toggle_pause(&self) {
         if self.player.is_paused() {
             self.player.play();
@@ -147,6 +152,8 @@ impl AudioEngine {
     pub fn is_paused(&self) -> bool {
         self.player.is_paused()
     }
+
+    // ==================== MUSIC VOLUME ====================
 
     fn effective_volume(&self) -> f32 {
         if self.muted { 0.0 } else { self.volume }
@@ -181,6 +188,78 @@ impl AudioEngine {
     pub fn is_muted(&self) -> bool {
         self.muted
     }
+
+    // ==================== ENVIRONMENTAL AUDIO ====================
+
+    pub fn set_ambient(&mut self, path: Option<&str>) -> Result<(), Box<dyn Error>> {
+        let Some(path) = path else {
+            self.ambient_player = None;
+            return Ok(());
+        };
+
+        let file = File::open(path)?;
+        let source = Decoder::try_from(file)?;
+
+        let player = Player::connect_new(self.device.mixer());
+
+        player.set_volume(self.effective_ambient_volume());
+
+        // Drop the previous environmental player
+        self.ambient_player = None;
+
+        // Loop the new environmental sound
+        player.append(source.repeat_infinite());
+
+        self.ambient_player = Some(player);
+
+        Ok(())
+    }
+
+    fn effective_ambient_volume(&self) -> f32 {
+        if self.ambient_muted {
+            0.0
+        } else {
+            self.ambient_volume
+        }
+    }
+
+    fn apply_ambient_volume(&self) {
+        if let Some(player) = &self.ambient_player {
+            player.set_volume(self.effective_ambient_volume());
+        }
+    }
+
+    pub fn increase_ambient_volume(&mut self) {
+        self.ambient_volume = (self.ambient_volume + 0.05).clamp(0.0, 1.0);
+
+        self.apply_ambient_volume();
+    }
+
+    pub fn decrease_ambient_volume(&mut self) {
+        self.ambient_volume = (self.ambient_volume - 0.05).clamp(0.0, 1.0);
+
+        self.apply_ambient_volume();
+    }
+
+    pub fn toggle_ambient_mute(&mut self) {
+        self.ambient_muted = !self.ambient_muted;
+
+        self.apply_ambient_volume();
+    }
+
+    pub fn ambient_volume(&self) -> f32 {
+        self.ambient_volume
+    }
+
+    pub fn is_ambient_muted(&self) -> bool {
+        self.ambient_muted
+    }
+
+    pub fn has_ambient(&self) -> bool {
+        self.ambient_player.is_some()
+    }
+
+    // ==================== TRACK INFORMATION ====================
 
     pub fn track_name(&self) -> String {
         self.tracks[self.current_index]

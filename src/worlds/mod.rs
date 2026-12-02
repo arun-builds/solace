@@ -13,6 +13,10 @@ pub trait World {
     fn update(&mut self, dt: f32);
 
     fn render(&self, area: Rect, buf: &mut Buffer);
+
+    fn ambient_sound(&self) -> Option<&str> {
+        None
+    }
 }
 
 #[derive(Clone, Copy)]

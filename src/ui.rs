@@ -12,8 +12,8 @@ use crate::app::App;
 fn layout(area: Rect) -> (Rect, Rect, Rect) {
     let areas = Layout::vertical([
         Constraint::Min(0),
-        Constraint::Length(5),
-        Constraint::Length(2),
+        Constraint::Length(6),
+        Constraint::Length(3),
     ])
     .split(area);
 
@@ -36,9 +36,7 @@ pub fn render(frame: &mut Frame, app: &App) {
     let (world, audio, footer) = layout(frame.area());
 
     render_world(frame, app, world);
-
     render_audio(frame, app, audio);
-
     render_footer(frame, app, footer);
 }
 
@@ -46,7 +44,6 @@ pub fn render(frame: &mut Frame, app: &App) {
 
 fn render_world(frame: &mut Frame, app: &App, area: Rect) {
     let block = world_block(app.world.name());
-
     let inner = block.inner(area);
 
     frame.render_widget(block, area);
@@ -67,6 +64,7 @@ fn render_audio(frame: &mut Frame, app: &App, area: Rect) {
         Constraint::Length(1),
         Constraint::Length(1),
         Constraint::Length(1),
+        Constraint::Length(1),
     ])
     .split(inner);
 
@@ -74,7 +72,7 @@ fn render_audio(frame: &mut Frame, app: &App, area: Rect) {
     let icon = if app.audio.is_paused() { "II" } else { ">" };
 
     let title = Paragraph::new(format!(
-        "{} {}  [{}/{}]",
+        "{} {} [{}/{}]",
         icon,
         app.audio.track_name(),
         app.audio.track_number(),
@@ -86,7 +84,6 @@ fn render_audio(frame: &mut Frame, app: &App, area: Rect) {
 
     // Playback progress
     let position = app.audio.position();
-
     let duration = app.audio.duration();
 
     let progress = match duration {
@@ -112,21 +109,20 @@ fn render_audio(frame: &mut Frame, app: &App, area: Rect) {
 
     frame.render_widget(gauge, rows[1]);
 
-    // Time and volume
+    // Music information
     let total_time = match duration {
         Some(value) => format_time(value),
-
         None => String::from("--:--"),
     };
 
     let volume = if app.audio.is_muted() {
         String::from("Muted")
     } else {
-        format!("Vol: {:.0}%", app.audio.volume() * 100.0,)
+        format!("{:.0}%", app.audio.volume() * 100.0,)
     };
 
     let info = Paragraph::new(format!(
-        "{} / {}  |  {}",
+        "{} / {} | Music: {}",
         format_time(position),
         total_time,
         volume,
@@ -134,16 +130,31 @@ fn render_audio(frame: &mut Frame, app: &App, area: Rect) {
     .style(Style::default().fg(Color::Gray));
 
     frame.render_widget(info, rows[2]);
+
+    // Environmental audio information
+    let ambient_status = if !app.audio.has_ambient() {
+        String::from("Inactive")
+    } else if app.audio.is_ambient_muted() {
+        String::from("Muted")
+    } else {
+        format!("Playing | Vol: {:.0}%", app.audio.ambient_volume() * 100.0,)
+    };
+
+    let ambient = Paragraph::new(format!("Ambient: {}", ambient_status,))
+        .style(Style::default().fg(Color::Gray));
+
+    frame.render_widget(ambient, rows[3]);
 }
 
-//footer
+// footer
 
 fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
     let world_status = if app.paused { "Paused" } else { "Running" };
 
     let controls = Paragraph::new(format!(
-        "[q] Quit  [w] World  [Space] Animation ({})\n\
-         [p] Audio  [n/b] Track  [+/-] Volume  [m] Mute",
+        "[q] Quit [w] World [Space] Animation ({})\n\
+         Music: [p] Pause [n/b] Track [+/-] Vol [m] Mute\n\
+         Ambient: [[/]] Volume [a] Mute",
         world_status,
     ))
     .style(Style::default().fg(Color::Gray));
@@ -152,12 +163,9 @@ fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
 }
 
 // utilities
+
 fn format_time(duration: Duration) -> String {
     let seconds = duration.as_secs();
 
-    let minutes = seconds / 60;
-
-    let remaining = seconds % 60;
-
-    format!("{:02}:{:02}", minutes, remaining)
+    format!("{:02}:{:02}", seconds / 60, seconds % 60,)
 }

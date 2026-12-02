@@ -38,6 +38,9 @@ impl App {
     }
 
     pub fn run(&mut self, terminal: &mut DefaultTerminal) -> Result<(), Box<dyn Error>> {
+        // Initialize sound for the starting world
+        self.audio.set_ambient(self.world.ambient_sound())?;
+
         let mut last_frame = Instant::now();
 
         while self.running {
@@ -47,7 +50,6 @@ impl App {
                 break;
             }
 
-            // Synchronize world dimensions
             let size = terminal.size()?;
 
             let area = Rect::new(0, 0, size.width, size.height);
@@ -56,17 +58,14 @@ impl App {
 
             self.world.resize(world_area.width, world_area.height);
 
-            // Calculate delta time
             let now = Instant::now();
 
             let dt = now.duration_since(last_frame).as_secs_f32();
 
             last_frame = now;
 
-            // Update application
             self.update(dt)?;
 
-            // Render
             terminal.draw(|frame| {
                 ui::render(frame, self);
             })?;
@@ -78,7 +77,6 @@ impl App {
     }
 
     fn update(&mut self, dt: f32) -> Result<(), Box<dyn Error>> {
-        // Audio continues even if the world is paused.
         self.audio.update()?;
 
         if !self.paused {
@@ -88,10 +86,18 @@ impl App {
         Ok(())
     }
 
-    fn switch_world(&mut self) {
-        self.world_kind = self.world_kind.next();
+    fn switch_world(&mut self) -> Result<(), Box<dyn Error>> {
+        let next_kind = self.world_kind.next();
+        let next_world = next_kind.create();
 
-        self.world = self.world_kind.create();
+        // Load sound for the next world
+        self.audio.set_ambient(next_world.ambient_sound())?;
+
+        // Replace the active world
+        self.world_kind = next_kind;
+        self.world = next_world;
+
+        Ok(())
     }
 
     fn handle_events(&mut self) -> Result<(), Box<dyn Error>> {
@@ -117,10 +123,10 @@ impl App {
                     }
 
                     KeyCode::Char('w') => {
-                        self.switch_world();
+                        self.switch_world()?;
                     }
 
-                    // ================= AUDIO =================
+                    // ================= MUSIC =================
                     KeyCode::Char('p') => {
                         self.audio.toggle_pause();
                     }
@@ -143,6 +149,19 @@ impl App {
 
                     KeyCode::Char('b') => {
                         self.audio.previous_track()?;
+                    }
+
+                    // ================= AMBIENT =================
+                    KeyCode::Char(']') => {
+                        self.audio.increase_ambient_volume();
+                    }
+
+                    KeyCode::Char('[') => {
+                        self.audio.decrease_ambient_volume();
+                    }
+
+                    KeyCode::Char('a') => {
+                        self.audio.toggle_ambient_mute();
                     }
 
                     _ => {}

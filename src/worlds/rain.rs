@@ -148,4 +148,8 @@ impl World for RainWorld {
                 .set_fg(drop.color);
         }
     }
+
+    fn ambient_sound(&self) -> Option<&str> {
+        Some("assets/sounds/rain.mp3")
+    }
 }
