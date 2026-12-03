@@ -4,6 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::config::Config;
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 
 use ratatui::{DefaultTerminal, layout::Rect};
@@ -23,9 +24,7 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(audio: AudioEngine) -> Self {
-        let world_kind = WorldKind::Starfield;
-
+    pub fn new(audio: AudioEngine, world_kind: WorldKind) -> Self {
         Self {
             running: true,
             paused: false,
@@ -84,6 +83,20 @@ impl App {
         }
 
         Ok(())
+    }
+
+    pub fn save_preferences(&self, config: &mut Config) {
+        // General preferences
+        config.general.default_world = self.world_kind;
+
+        // Music preferences
+        config.audio.volume = self.audio.volume();
+        config.audio.muted = self.audio.is_muted();
+
+        // Environmental audio preferences
+        config.audio.ambient_volume = self.audio.ambient_volume();
+
+        config.audio.ambient_muted = self.audio.is_ambient_muted();
     }
 
     fn switch_world(&mut self) -> Result<(), Box<dyn Error>> {

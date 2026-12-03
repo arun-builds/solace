@@ -4,6 +4,7 @@ pub mod starfield;
 use ratatui::{buffer::Buffer, layout::Rect};
 
 use self::{rain::RainWorld, starfield::Starfield};
+use serde::{Deserialize, Serialize};
 
 pub trait World {
     fn name(&self) -> &str;
@@ -19,7 +20,8 @@ pub trait World {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum WorldKind {
     Starfield,
     Rain,

@@ -1,3 +1,4 @@
+use crate::config::AudioConfig;
 use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, Source};
 
 use std::{
@@ -47,8 +48,8 @@ pub struct AudioEngine {
 }
 
 impl AudioEngine {
-    pub fn new(directory: &str) -> Result<Self, Box<dyn Error>> {
-        let tracks = Self::discover_tracks(directory)?;
+    pub fn new(config: &AudioConfig) -> Result<Self, Box<dyn Error>> {
+        let tracks = Self::discover_tracks(&config.music_directory)?;
 
         if tracks.is_empty() {
             return Err(
@@ -61,23 +62,27 @@ impl AudioEngine {
         let player = Player::connect_new(device.mixer());
 
         let mut engine = Self {
+            // Music
             player,
             tracks,
             current_index: 0,
             duration: None,
 
-            volume: 0.35,
-            muted: false,
+            volume: config.volume,
+            muted: config.muted,
 
+            // Environmental audio
             ambient_player: None,
-            ambient_volume: 0.25,
-            ambient_muted: false,
+            ambient_volume: config.ambient_volume,
+            ambient_muted: config.ambient_muted,
 
             device,
 
+            // Internet radio
             mode: PlaybackMode::Local,
             radio_connection: None,
             radio_error: None,
+
             runtime: Runtime::new()?,
         };
 
